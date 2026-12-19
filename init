@@ -1,0 +1,42 @@
+#!/bin/busybox sh
+set -eu
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+mount -t sysfs sysfs /sys
+mount -t proc proc /proc
+test -d /sys/firmware/devicetree/base/lab-i2c
+insmod /pulse.ko
+cd /sys/bus/pci/drivers/pulse
+set -- 0000:*
+dev=$1
+/check "$dev/ping" &
+worker=$!
+/check "$dev/ping"
+wait "$worker"
+echo "$dev" > unbind
+echo "$dev" > bind
+echo 1 > "$dev/ping"
+grep pulse /proc/interrupts
+awk '$NF == "pulse" && $2 + $3 == 65 { ok=1 } END { exit !ok }' /proc/interrupts
+echo "PASS interrupt"
+cd /
+rmmod pulse
+insmod /fixture.ko
+insmod /therm.ko
+for bus in i2c spi; do
+    board=/sys/devices/platform/lab-$bus
+    sensor=$(find "$board" -name temp1_input)
+    /check "$board/sample" "$sensor"
+    echo "PASS $bus"
+done
+rmmod therm
+rmmod fixture
+insmod /therm.ko
+insmod /fixture.ko
+test "$(find /sys/devices/platform/lab-* -name temp1_input | wc -l)" -eq 2
+if rmmod fixture 2>/dev/null; then exit 1; fi
+rmmod therm
+rmmod fixture
+echo "PASS reprobe"
+echo "PASS board $(uname -m)"
+poweroff -f

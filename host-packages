@@ -1,0 +1,14 @@
+build-essential
+ca-certificates
+cpio
+curl
+device-tree-compiler
+gcc-aarch64-linux-gnu
+gcc-riscv64-linux-gnu
+libc6-dev-arm64-cross
+libc6-dev-riscv64-cross
+libelf-dev
+pahole
+python3
+qemu-system-arm
+qemu-system-riscv
