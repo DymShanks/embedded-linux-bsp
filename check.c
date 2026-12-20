@@ -31,6 +31,16 @@ static void expect(const char *path, const char *input, const char *output, int 
 
 int main(int argc, char **argv)
 {
+	if (argc == 3 && !strcmp(argv[1], "off")) {
+		expect(argv[2], NULL, "", ENODEV);
+		return 0;
+	}
+	if (argc == 3 && !strcmp(argv[1], "late")) {
+		expect(argv[2], "late", NULL, ETIMEDOUT);
+		/* A stale completion must not satisfy the next suppressed ping. */
+		expect(argv[2], "0", NULL, ETIMEDOUT);
+		return 0;
+	}
 	if (argc == 2) {
 		expect(argv[1], "bad", NULL, EINVAL);
 		expect(argv[1], "0", NULL, ETIMEDOUT);

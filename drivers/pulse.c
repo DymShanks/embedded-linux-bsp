@@ -1,17 +1,40 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#include <linux/completion.h>
+#include <linux/delay.h>
 #include <linux/interrupt.h>
+#include <linux/io.h>
+#include <linux/mutex.h>
 #include <linux/module.h>
 #include <linux/pci.h>
 
 #define STATUS 0x24
 #define RAISE  0x60
 #define ACK    0x64
+#define PING   BIT(2)
+#define LATE   BIT(3)
 
 struct pulse {
 	void __iomem *bar;
 	struct completion done;
 	struct mutex lock;
 };
+
+static void pulse_ack(struct pulse *p, u32 status)
+{
+	writel(status, p->bar + ACK);
+	/* Flush posted PCI writes before ending the interrupt. */
+	readl(p->bar + STATUS);
+}
+
+/* Test path: keep the threaded handler live beyond the caller's deadline. */
+static irqreturn_t pulse_late(int irq, void *data)
+{
+	struct pulse *p = data;
+
+	msleep(375);
+	complete(&p->done);
+	return IRQ_HANDLED;
+}
 
 static irqreturn_t pulse_irq(int irq, void *data)
 {
@@ -20,8 +43,10 @@ static irqreturn_t pulse_irq(int irq, void *data)
 
 	if (!status)
 		return IRQ_NONE;
-	writel(status, p->bar + ACK);
-	if (status & BIT(2))
+	pulse_ack(p, status);
+	if (status & LATE)
+		return IRQ_WAKE_THREAD;
+	if (status & PING)
 		complete(&p->done);
 	return IRQ_HANDLED;
 }
@@ -31,20 +56,25 @@ static ssize_t ping_store(struct device *dev, struct device_attribute *attr,
 			  const char *buf, size_t len)
 {
 	struct pulse *p = dev_get_drvdata(dev);
-	bool fire;
+	bool late = sysfs_streq(buf, "late");
+	bool fire = false;
+	long ret;
 
-	if (kstrtobool(buf, &fire))
+	if (!late && kstrtobool(buf, &fire))
 		return -EINVAL;
-	guard(mutex)(&p->lock);
-	writel(~0U, p->bar + ACK);
-	readl(p->bar + STATUS);
+	if (mutex_lock_interruptible(&p->lock))
+		return -ERESTARTSYS;
+	pulse_ack(p, ~0U);
 	synchronize_irq(to_pci_dev(dev)->irq);
 	reinit_completion(&p->done);
-	if (fire)
-		writel(BIT(2), p->bar + RAISE);
-	if (!wait_for_completion_timeout(&p->done, msecs_to_jiffies(250)))
-		return -ETIMEDOUT;
-	return len;
+	if (fire || late)
+		writel(late ? LATE : PING, p->bar + RAISE);
+	ret = wait_for_completion_interruptible_timeout(&p->done,
+						       msecs_to_jiffies(250));
+	mutex_unlock(&p->lock);
+	if (ret < 0)
+		return ret;
+	return ret ? (ssize_t)len : -ETIMEDOUT;
 }
 static DEVICE_ATTR_WO(ping);
 static struct attribute *pulse_attrs[] = { &dev_attr_ping.attr, NULL };
@@ -68,8 +98,9 @@ static int pulse_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	mutex_init(&p->lock);
 	init_completion(&p->done);
 	pci_set_drvdata(pdev, p);
-	writel(~0U, p->bar + ACK);
-	return devm_request_irq(dev, pdev->irq, pulse_irq, IRQF_SHARED, "pulse", p);
+	pulse_ack(p, ~0U);
+	return devm_request_threaded_irq(dev, pdev->irq, pulse_irq, pulse_late,
+					 IRQF_SHARED, "pulse", p);
 }
 
 static const struct pci_device_id pulse_ids[] = {

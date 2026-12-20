@@ -12,15 +12,35 @@ jobs:
       matrix:
         board: [arm64, riscv64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Install host tools
         run: |
           apt-get update
           apt-get install -y --no-install-recommends $(cat host-packages)
       - name: Cross-build and boot
         run: make test BOARD=${{ matrix.board }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: serial-${{ matrix.board }}
           path: build/${{ matrix.board }}/serial.log
+  debug:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install Linux source and build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $(cat host-packages) linux-source-6.12 flex bison bc libssl-dev kmod xz-utils
+      - name: Boot ARM64 with KASAN, UBSAN and lockdep
+        run: make -j4 debug
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: debug-arm64
+          path: |
+            build/arm64/serial.log
+            build/arm64/linux/.config
+          include-hidden-files: true
