@@ -41,7 +41,9 @@ KASAN, UBSAN and lockdep. A KUnit case exercises malformed I²C messages,
 the power gate and signed wire encoding inside the fixture module.
 The runner requires a passing KUnit result. CI retains the kernel config
 and UART log and checks the [DT binding](lab,fixture.yaml) against both
-merged device trees. Sparse and checkpatch diagnostics are advisory.
+merged device trees. Sparse checks the ARM64 modules. Debian's Sparse rejects the RISC-V
+ISA suffix, so that build uses GCC alone. Checkpatch reports style issues
+without blocking the boot tests.
 
 ## Boot path
 
