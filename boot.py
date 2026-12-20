@@ -3,6 +3,7 @@
 import gzip
 import os
 from pathlib import Path
+import re
 import selectors
 import shutil
 import subprocess as sp
@@ -44,15 +45,20 @@ else:
     qemu.extend(["-bios", lib / "riscv64-linux-gnu/opensbi/generic/fw_dynamic.bin",
                  "-kernel", lib / "u-boot/qemu-riscv64_smode/u-boot.bin"])
 sp.run(qemu + ["-M", f"virt,dumpdtb={out}/base.dtb"], check=True)
-sp.run(["dtc", "-@", "-I", "dts", "-O", "dtb", "-o", out / "lab.dtbo", "board.dtso"], check=True)
+headers = next((out / "usr/src").glob("linux-headers-*-common")) / "include"
+overlay = sp.check_output(["cpp", "-nostdinc", "-undef", "-P", "-x", "assembler-with-cpp",
+                           "-I", headers, "board.dtso"])
+sp.run(["dtc", "-@", "-I", "dts", "-O", "dtb", "-o", out / "lab.dtbo"],
+       input=overlay, check=True)
 sp.run(["fdtoverlay", "-i", out / "base.dtb", "-o", out / "lab.dtb", out / "lab.dtbo"], check=True)
 qemu.extend(["-M", "virt"])
 for addr, path in [(kernel, image), (rd, ramdisk), (dt, out / "lab.dtb")]:
     qemu.extend(["-device", f"loader,file={path},addr={addr:#x},force-raw=on"])
 
 console = "ttyAMA0" if arm else "ttyS0"
+level = 8 if debug else 5
 commands = [(b"Hit any key", ""),
-            (b"=> ", f"setenv bootargs console={console} panic=1 panic_on_warn=1 loglevel=5"),
+            (b"=> ", f"setenv bootargs console={console} panic=1 panic_on_warn=1 loglevel={level}"),
             (b"=> ", f"booti {kernel:x} {rd:x}:{ramdisk.stat().st_size:x} {dt:x}")]
 log = bytearray()
 with sp.Popen(qemu, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT) as vm:
@@ -79,6 +85,9 @@ with sp.Popen(qemu, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT) as vm:
         (out / "serial.log").write_bytes(log)
 required = ["PASS late", "PASS power", "PASS interrupt", "PASS i2c", "PASS spi", "PASS reprobe",
             f"PASS board {cpu}", "reboot: Power down"]
+if debug:
+    if b"not ok " in log or not re.search(rb"ok [0-9]+ (?:- )?fixture_i2c_test", log):
+        sys.exit("KUnit failure")
 if commands or any(marker.encode() not in log for marker in required) or any(
         bad in log for bad in (b"Kernel panic", b"Oops:", b"BUG:", b"WARNING: CPU",
                                b"KASAN:", b"UBSAN:", b"KCSAN:", b"Call Trace:",

@@ -16,6 +16,7 @@
 struct pulse {
 	void __iomem *bar;
 	struct completion done;
+	struct completion release;
 	struct mutex lock;
 };
 
@@ -31,7 +32,10 @@ static irqreturn_t pulse_late(int irq, void *data)
 {
 	struct pulse *p = data;
 
-	msleep(375);
+	/* Do not race the waiting task on a heavily loaded emulator. */
+	if (!wait_for_completion_timeout(&p->release, msecs_to_jiffies(5000)))
+		return IRQ_HANDLED;
+	msleep(75);
 	complete(&p->done);
 	return IRQ_HANDLED;
 }
@@ -67,10 +71,13 @@ static ssize_t ping_store(struct device *dev, struct device_attribute *attr,
 	pulse_ack(p, ~0U);
 	synchronize_irq(to_pci_dev(dev)->irq);
 	reinit_completion(&p->done);
+	reinit_completion(&p->release);
 	if (fire || late)
 		writel(late ? LATE : PING, p->bar + RAISE);
 	ret = wait_for_completion_interruptible_timeout(&p->done,
 						       msecs_to_jiffies(250));
+	if (late)
+		complete(&p->release);
 	mutex_unlock(&p->lock);
 	if (ret < 0)
 		return ret;
@@ -97,6 +104,7 @@ static int pulse_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		return PTR_ERR(p->bar);
 	mutex_init(&p->lock);
 	init_completion(&p->done);
+	init_completion(&p->release);
 	pci_set_drvdata(pdev, p);
 	pulse_ack(p, ~0U);
 	return devm_request_threaded_irq(dev, pdev->irq, pulse_irq, pulse_late,

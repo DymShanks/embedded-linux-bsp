@@ -16,9 +16,18 @@ jobs:
       - name: Install host tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends $(cat host-packages)
+          apt-get install -y --no-install-recommends $(cat host-packages) shellcheck sparse python3-venv python3-dev swig
+          shellcheck -s sh init prepare.sh
       - name: Cross-build and boot
-        run: make test BOARD=${{ matrix.board }}
+        run: make test C=2 BOARD=${{ matrix.board }}
+      - name: Validate binding and merged board
+        run: |
+          python3 -m venv /tmp/schema
+          /tmp/schema/bin/pip install dtschema==2025.8
+          /tmp/schema/bin/dt-doc-validate lab,fixture.yaml
+          /tmp/schema/bin/dt-validate -s lab,fixture.yaml -l lab,fixture build/${{ matrix.board }}/lab.dtb > dt.log 2>&1
+          cat dt.log
+          test ! -s dt.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -36,6 +45,9 @@ jobs:
           apt-get install -y --no-install-recommends $(cat host-packages) linux-source-6.12 flex bison bc libssl-dev kmod xz-utils
       - name: Boot ARM64 with KASAN, UBSAN and lockdep
         run: make -j4 debug
+      - name: Report kernel style diagnostics
+        run: build/arm64/linux/scripts/checkpatch.pl --no-tree --file drivers/*.c --no-signoff --terse
+        continue-on-error: true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

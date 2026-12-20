@@ -36,7 +36,11 @@ for bus in i2c spi; do
     /check "$board/sample" "$sensor"
     echo "PASS $bus"
 done
-test "$(cat /sys/devices/platform/lab-spi/speed_hz)" = 1000000
+speed=$(cat /sys/devices/platform/lab-spi/speed_hz)
+if test "$speed" != 1000000; then
+    echo "SPI expected 1000000 Hz, observed $speed Hz"
+    exit 1
+fi
 # Leave only SPI attached so the I2C adapter cannot hide a lifetime error.
 echo lab-i2c > /sys/bus/platform/drivers/fixture/unbind
 if rmmod fixture 2>/dev/null; then exit 1; fi

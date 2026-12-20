@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /dts-v1/;
 /plugin/;
+#include <dt-bindings/gpio/gpio.h>
 
 &{/} {
 	lab_i2c: lab-i2c {
@@ -13,7 +14,7 @@
 		sensor@48 {
 			compatible = "lab,therm";
 			reg = <0x48>;
-			enable-gpios = <&lab_i2c 0 0>;
+			enable-gpios = <&lab_i2c 0 GPIO_ACTIVE_HIGH>;
 		};
 	};
 
@@ -28,7 +29,7 @@
 			compatible = "lab,therm";
 			reg = <0>;
 			spi-max-frequency = <1000000>;
-			enable-gpios = <&lab_spi 0 0>;
+			enable-gpios = <&lab_spi 0 GPIO_ACTIVE_HIGH>;
 		};
 	};
 };
