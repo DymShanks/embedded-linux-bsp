@@ -13,11 +13,17 @@ dev=$1
 worker=$!
 /check "$dev/ping"
 wait "$worker"
+/check late "$dev/ping"
+echo "PASS late"
 echo "$dev" > unbind
 echo "$dev" > bind
 echo 1 > "$dev/ping"
 grep pulse /proc/interrupts
-awk '$NF == "pulse" && $2 + $3 == 65 { ok=1 } END { exit !ok }' /proc/interrupts
+awk 'NR == 1 { cpus = NF }
+     $NF == "pulse" {
+         for (i = 2; i <= cpus + 1; i++) sum += $i
+     }
+     END { exit sum != 66 }' /proc/interrupts
 echo "PASS interrupt"
 cd /
 rmmod pulse
@@ -26,10 +32,24 @@ insmod /therm.ko
 for bus in i2c spi; do
     board=/sys/devices/platform/lab-$bus
     sensor=$(find "$board" -name temp1_input)
+    test "$(cat "$board/wire")" = 100
     /check "$board/sample" "$sensor"
     echo "PASS $bus"
 done
+speed=$(cat /sys/devices/platform/lab-spi/speed_hz)
+if test "$speed" != 1000000; then
+    echo "SPI expected 1000000 Hz, observed $speed Hz"
+    exit 1
+fi
+# Leave only SPI attached so the I2C adapter cannot hide a lifetime error.
+echo lab-i2c > /sys/bus/platform/drivers/fixture/unbind
+if rmmod fixture 2>/dev/null; then exit 1; fi
+echo lab-i2c > /sys/bus/platform/drivers/fixture/bind
 rmmod therm
+for bus in i2c spi; do
+    /check off "/sys/devices/platform/lab-$bus/wire"
+done
+echo "PASS power"
 rmmod fixture
 insmod /therm.ko
 insmod /fixture.ko

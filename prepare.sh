@@ -18,7 +18,9 @@ while read -r target hash snapshot path; do
     fi
     dpkg-deb -x "$pkg" "$root"
 done < packages.lock
-sed -i "s|include /usr/src/|include $root/usr/src/|" "$root"/usr/src/linux-headers-*-"$arch"/Makefile
+for header in "$root"/usr/src/linux-headers-*-"$arch"/Makefile; do
+    printf 'include %s/Makefile\n' "$root"/usr/src/linux-headers-*-common > "$header"
+done
 for option in MODULES PCI OF I2C SPI GPIOLIB HWMON BLK_DEV_INITRD RD_GZIP DEVTMPFS SYSFS PROC_FS; do
     grep -qx "CONFIG_$option=y" "$root"/boot/config-* || {
         echo "Missing CONFIG_$option for $arch" >&2

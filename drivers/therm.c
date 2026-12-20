@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#include <linux/cache.h>
+#include <linux/cleanup.h>
 #include <linux/gpio/consumer.h>
+#include <linux/mutex.h>
 #include <linux/hwmon.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
@@ -12,12 +15,15 @@
 struct therm {
 	struct mutex lock;
 	struct device *dev;
-	u8 tx[3];
-	u8 rx[3] ____cacheline_aligned;
+	int (*read)(struct therm *t);
+	/* Isolate both DMA directions from mutable state and each other. */
+	u8 tx[3] __aligned(ARCH_DMA_MINALIGN);
+	u8 rx[3] __aligned(ARCH_DMA_MINALIGN);
 };
 
-static int read_i2c(struct i2c_client *client, struct therm *t)
+static int read_i2c(struct therm *t)
 {
+	struct i2c_client *client = to_i2c_client(t->dev);
 	struct i2c_msg msgs[] = {
 		{ .addr = client->addr, .len = 1, .buf = t->tx },
 		{ .addr = client->addr, .flags = I2C_M_RD, .len = 2, .buf = t->rx + 1 },
@@ -31,8 +37,9 @@ static int read_i2c(struct i2c_client *client, struct therm *t)
 	return ret == ARRAY_SIZE(msgs) ? 0 : -EIO;
 }
 
-static int read_spi(struct spi_device *spi, struct therm *t)
+static int read_spi(struct therm *t)
 {
+	struct spi_device *spi = to_spi_device(t->dev);
 	struct spi_transfer xfer = {
 		.tx_buf = t->tx, .rx_buf = t->rx, .len = sizeof(t->tx),
 	};
@@ -45,13 +52,12 @@ static int therm_read(struct device *dev, enum hwmon_sensor_types type,
 		      u32 attr, int channel, long *val)
 {
 	struct therm *t = dev_get_drvdata(dev);
-	struct i2c_client *client = i2c_verify_client(t->dev);
 	int ret;
 
 	if (type != hwmon_temp || attr != hwmon_temp_input || channel)
 		return -EOPNOTSUPP;
 	guard(mutex)(&t->lock);
-	ret = client ? read_i2c(client, t) : read_spi(to_spi_device(t->dev), t);
+	ret = t->read(t);
 	if (ret)
 		return ret;
 	*val = (s16)get_unaligned_be16(t->rx + 1) * 250L;
@@ -81,7 +87,7 @@ static void power_down(void *gpio)
 	gpiod_set_value_cansleep(gpio, 0);
 }
 
-static int therm_probe(struct device *dev)
+static int therm_probe(struct device *dev, int (*read)(struct therm *))
 {
 	struct gpio_desc *gpio;
 	struct therm *t;
@@ -93,6 +99,7 @@ static int therm_probe(struct device *dev)
 		return -ENOMEM;
 	mutex_init(&t->lock);
 	t->dev = dev;
+	t->read = read;
 	gpio = devm_gpiod_get(dev, "enable", GPIOD_OUT_HIGH);
 	if (IS_ERR(gpio))
 		return dev_err_probe(dev, PTR_ERR(gpio), "enable GPIO\n");
@@ -107,12 +114,12 @@ static int therm_i2c_probe(struct i2c_client *client)
 {
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C))
 		return -EOPNOTSUPP;
-	return therm_probe(&client->dev);
+	return therm_probe(&client->dev, read_i2c);
 }
 
 static int therm_spi_probe(struct spi_device *spi)
 {
-	return therm_probe(&spi->dev);
+	return therm_probe(&spi->dev, read_spi);
 }
 
 static const struct of_device_id therm_ids[] = {
@@ -127,7 +134,11 @@ static struct spi_driver therm_spi = {
 	.id_table = spi_ids,
 	.probe = therm_spi_probe,
 };
+static const struct i2c_device_id i2c_ids[] = { { "therm" }, {} };
+MODULE_DEVICE_TABLE(i2c, i2c_ids);
+
 static struct i2c_driver therm_i2c = {
+	.id_table = i2c_ids,
 	.driver = { .name = "labtherm", .of_match_table = therm_ids },
 	.probe = therm_i2c_probe,
 };
